@@ -340,7 +340,6 @@
     });
     follow.classList.add('on');
     bar.appendChild(follow);
-    bar.appendChild(ico('xhs-btn-author', 'author', '关注作者', onFollowCreator));
     bar.appendChild(ico('xhs-btn-board', 'board', '图鉴', function () {
       var board = doc.getElementById('xhs-board');
       if (board && !board.hidden && P.leaderboard && typeof P.leaderboard.close === 'function') P.leaderboard.close();
@@ -365,7 +364,6 @@
     moreWrap.appendChild(ico('xhs-btn-more', 'more', '更多', toggleMore));
     side.appendChild(moreWrap);
     doc.body.appendChild(side);
-    setupFollow();
     // 容器可能晚于脚本注入 window.xhs，或客户端版本要异步拿到：稍后再核对一次入口。
     setTimeout(refreshEntries, 1500);
     setTimeout(refreshEntries, 4000);
@@ -455,31 +453,12 @@
     var ok = !!(P.postNoteAvailable && P.postNoteAvailable());
     if (btn) btn.hidden = !ok;
   }
-  function followUsable() {
-    var api = P.creatorFollow;
-    return !!(api && (typeof api.available === 'function' ? api.available() : api.available));
-  }
   function refreshEntries() {
     setupPostNote();
-    var fo = followUsable();
-    ['xhs-btn-author', 'xhs-board-follow'].forEach(function (id) {
-      var b = doc.getElementById(id);
-      if (b) b.hidden = !fo;
-    });
-    if (fo && !refreshEntries._followAsked) {
-      refreshEntries._followAsked = true;
-      P.creatorFollow.getStatus().then(paintFollow, function () {});
-    }
     setupExtraApis();
   }
   P.refreshEntries = refreshEntries;
   root.addEventListener('pf:caps', refreshEntries);
-  function hideFollowEntries() {
-    ['xhs-btn-author', 'xhs-board-follow'].forEach(function (id) {
-      var b = doc.getElementById(id);
-      if (b) b.hidden = true;
-    });
-  }
   function hideRewardEntry() {
     var tip = doc.getElementById('xhs-btn-tip');
     if (tip) tip.hidden = true;
@@ -502,7 +481,6 @@
     if (more) more.hidden = !any;
     if (!any) closeMore();
   }
-  root.addEventListener('pf:follow-unavailable', hideFollowEntries);
   root.addEventListener('pf:reward-unavailable', hideRewardEntry);
   function toggleMore(ev) {
     if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -710,56 +688,6 @@
     }, function () { noteBusy = false; noteBusyGuard.done(); say('没截到画面，稍后再试'); });
   }
   P.onPostNote = onPostNote;
-
-  var followBusy = false;
-  P._followStatus = -1;
-
-  function paintFollow(status) {
-    if (typeof status !== 'number' || status < 0) return;
-    P._followStatus = status;
-    var on = status === 1 || status === 2;
-    var title = status === 2 ? '你就是作者' : (on ? '已关注作者' : '关注作者');
-    ['xhs-btn-author', 'xhs-board-follow'].forEach(function (id) {
-      var b = doc.getElementById(id);
-      if (!b) return;
-      b.classList.toggle('on', on);
-      b.title = title;
-      b.setAttribute('aria-label', title);
-    });
-  }
-  P.paintFollow = paintFollow;
-
-  var followGuard = null;
-  function onFollowCreator() {
-    var api = P.creatorFollow;
-    if (!followUsable()) { hideFollowEntries(); say('当前小红书版本还不能关注作者'); return; }
-    if (P._followStatus === 1) { say('已经关注作者啦，谢谢'); return; }
-    if (P._followStatus === 2) { say('你就是作者本人'); return; }
-    if (followBusy && followGuard && followGuard.active()) { say('关注确认框正在打开…'); return; }
-    followBusy = true;
-    followGuard = busyFor(doc.getElementById('xhs-btn-author'), 20000);
-    say('正在打开关注…');
-    api.follow().then(function (s) {
-      followBusy = false; followGuard.done();
-      paintFollow(s);
-      if (s === 1) say('已关注作者，谢谢');
-      else if (s === 2) say('你就是作者本人');
-      else if (s !== 0) say('关注没有成功，稍后再试');
-    }, function (err) {
-      followBusy = false; followGuard.done();
-      var c = codeOf(err);
-      if (c === 20002 || c === 10003) return; // 用户自己关掉了确认框 / 确认框已在显示
-      if (c === 15404) say('今天关注次数用完了');
-      else if (c === -2) say('关注没有响应，稍后再试');
-      else if (!followUsable()) { hideFollowEntries(); say('当前小红书版本还不能关注作者'); }
-      else say('关注没有成功，稍后再试');
-    });
-  }
-  P.onFollowCreator = onFollowCreator;
-
-  function setupFollow() {
-    refreshEntries();
-  }
 
   function wrapAngle(a) {
     if (a > Math.PI) a -= Math.PI * 2;

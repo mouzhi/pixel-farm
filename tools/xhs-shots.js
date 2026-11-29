@@ -86,8 +86,8 @@ const MOCK = seed => `(() => { const mem = Object.assign({}, ${JSON.stringify(se
   let RICH = null; { const p = await page(); try { RICH = await p.evaluate(`(() => { ${rich} })()`); } catch (e) { fails.push('rich farm: ' + String(e).slice(0, 300)); } await p.context().close(); }
   const grown = `${helpers} dry(); at(10 * 60); f.advance(1, 10);`;
 
-  // 1. first screen: fresh farm, bottom bar (bag / store / shop / follow farmer / follow author / trophy), no speed, no save button
-  await shot('start.png', `(() => { ${helpers} f.advance(1, 10); return ui(); })()`, r => r.speed ? 'speed control shown' : r.save ? 'save button shown' : r.bar.length < 4 ? 'bar ' + r.bar : null);
+  // 1. first screen: fresh farm, bottom bar (bag / store / shop / diary / follow farmer / trophy), no speed, no save, no follow-author (API retired)
+  await shot('start.png', `(() => { ${helpers} f.advance(1, 10); return ui(); })()`, r => r.speed ? 'speed control shown' : r.save ? 'save button shown' : r.bar.includes('关注作者') || r.bar.length !== 6 ? 'bar ' + JSON.stringify(r.bar) : null);
   // 2. the grown farm, following the farmer
   await shot('farm.png', `(() => { ${grown} const raw = (window.PFPlatform && PFPlatform.store && PFPlatform.store().getItem('mouzhi/pixel-farm:save')) || JSON.stringify(f.snapshot()); return Object.assign(ui(), { day: S.day, town: !!S.town, version: f.version, saveBytes: unescape(encodeURIComponent(raw)).length, snapBytes: unescape(encodeURIComponent(JSON.stringify(f.snapshot()))).length }); })()`, r => r.version !== WEB_VER ? 'version ' + r.version : !r.town ? 'no town' : r.snapBytes > 65536 ? 'grown farm save is over the 64KB cloud cap: ' + r.snapBytes : null, RICH);
   // 3. the town with the new buildings (market, bakery, smithy, school, library, clinic)
