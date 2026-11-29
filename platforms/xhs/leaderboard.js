@@ -226,14 +226,13 @@
   function paintChrome(el, subtitle) {
     var titles = { rank: '排行榜', book: '图鉴', ach: '成就', ms: '里程碑' };
     var extra = (section === 'rank' && subtitle) ? '<span>' + subtitle + '</span>' : '';
-    el.innerHTML = '<div class="xhs-board-hd"><b>' + (titles[section] || '图鉴') + '</b>' + extra + followBtnHtml() + '<button type="button" class="pbtn" data-x="1">×</button></div>' +
+    el.innerHTML = '<div class="xhs-board-hd"><b>' + (titles[section] || '图鉴') + '</b>' + extra + '<button type="button" class="pbtn" data-x="1">×</button></div>' +
       sectionTabsHtml() +
       (section === 'rank' ? ('<div class="xhs-board-tabs">' +
         '<button type="button" class="pbtn' + (currentBoard === 1 ? ' on' : '') + '" data-b="1">累计金币</button>' +
         '<button type="button" class="pbtn' + (currentBoard === 2 ? ' on' : '') + '" data-b="2">农场天数</button>' +
         '</div>') : '') +
       '<div class="xhs-board-body"></div>';
-    bindFollow(el);
   }
 
   function showCodex(tab) {
@@ -247,26 +246,6 @@
     c.setAttribute('data-hosted', '1');
     c.hidden = false;
     if (root.__farm && typeof root.__farm.openCodexTab === 'function') root.__farm.openCodexTab(tab, { hosted: true });
-  }
-
-  function followBtnHtml() {
-    return '<button type="button" class="xhs-ico xhs-ico-author" id="xhs-board-follow" title="关注作者" aria-label="关注作者"><i></i></button>';
-  }
-
-  function bindFollow(el) {
-    var b = el && el.querySelector('#xhs-board-follow');
-    if (!b) return;
-    if (!(P.creatorFollow && (typeof P.creatorFollow.available === 'function' ? P.creatorFollow.available() : P.creatorFollow.available))) {
-      b.hidden = true;
-      return;
-    }
-    b.addEventListener('click', function (e) {
-      e.stopPropagation();
-      if (P.onFollowCreator) P.onFollowCreator();
-    });
-    if (typeof P.paintFollow === 'function' && typeof P._followStatus === 'number' && P._followStatus >= 0) {
-      P.paintFollow(P._followStatus);
-    }
   }
 
   function render(force) {

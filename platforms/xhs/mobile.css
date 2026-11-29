@@ -227,7 +227,6 @@ html.xhs-mobile .xhs-ico-bag i { background-position: 0 0; }
 html.xhs-mobile .xhs-ico-store i { background-position: -48px 0; }
 html.xhs-mobile .xhs-ico-shop i { background-position: -96px 0; }
 html.xhs-mobile .xhs-ico-follow i { background-position: -144px 0; }
-html.xhs-mobile .xhs-ico-author i { background-position: 0 -48px; }
 html.xhs-mobile .xhs-ico-board i { background-position: -48px -48px; }
 html.xhs-mobile .xhs-ico-note i { background-position: -96px -48px; }
 html.xhs-mobile .xhs-ico-diary i { background-position: -144px -48px; } /* 1.2.0：倍速图标那格换成了日记本 */
@@ -270,21 +269,6 @@ html.xhs-mobile #xhs-more-menu {
   pointer-events: auto;
 }
 html.xhs-mobile #xhs-more-menu[hidden] { display: none !important; }
-html.xhs-mobile .xhs-board-hd .xhs-ico-author {
-  width: 36px;
-  min-width: 36px;
-  height: 36px;
-  min-height: 36px;
-  margin-left: auto;
-  flex: none;
-  padding: 0;
-}
-html.xhs-mobile .xhs-board-hd .xhs-ico-author i {
-  width: 36px;
-  height: 36px;
-  background-size: 144px 72px;
-  background-position: 0 -36px;
-}
 html.xhs-mobile .xhs-ico-speed em {
   font-style: normal;
   position: absolute;

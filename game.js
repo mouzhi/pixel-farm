@@ -879,6 +879,7 @@ function applyUpgrades() { // shop levels -> farm: capacity, walking, open tiles
   syncAnimals();
   groundDirty = true;
   if (typeof setHouseTier === 'function') { setHouseTier(S.eff.house || 0); syncFenceProps(); }
+  if (kidHouseTiers()) { if (HOME_ON) HA.sync(true); markNavDirty(); } // v5.13.0 小豆家 / 小米家 扩建
   if (typeof syncRegionProps === 'function' && OPEN_REGIONS.join() !== S.eff.regions.join()) { const dirty = XP.dirtyRect(OPEN_REGIONS, S.eff.regions); OPEN_REGIONS = S.eff.regions.slice(); syncRegionProps(); if (groundReady) buildGroundBase(dirty); } // v5.5.0: a plot only repaints its own patch
   if (typeof syncLumberProps === 'function') syncLumberProps();
   syncAvenue();
@@ -916,7 +917,7 @@ function buy(id, who = 'player') { // the player's one action: spend gold on the
   if (!o || o.maxed) return { ok: false, reason: 'maxed' };
   if (o.locked) return Object.assign({ ok: false, reason: 'locked', needs: o.locked }, o.lockText ? { why: o.lockText } : {});
   if (!o.ok) return Object.assign({ ok: false, reason: 'short', short: o.short }, o.shortWood ? { shortWood: o.shortWood } : {});
-  S.coins -= o.cost; FARMER.wood -= o.wood; S.up[id] = o.have + 1; worksBought(id); if (id === 'cottage' && HM) homeBought(); if (DC.CATALOG[id]) decorGain(id); applyUpgrades(); emit('purchase', { item: id, level: o.have + 1, gold: o.cost, wood: o.wood, who });
+  S.coins -= o.cost; FARMER.wood -= o.wood; S.up[id] = o.have + 1; worksBought(id); if (id === 'cottage' && HM) homeBought(); if (DC.CATALOG[id]) decorGain(id); applyUpgrades(); if (o.item.kidup) kidHouseBought(id, o.have + 1); emit('purchase', { item: id, level: o.have + 1, gold: o.cost, wood: o.wood, who });
   if (who !== 'auto') log(`买下了${o.item.name}：${o.level.label}（${o.cost} 金` + (o.wood ? ` + 木材 ${o.wood} 份` : '') + '）'); popText(F.x, F.y, 22, '-' + o.cost, '#ffd76a'); burst(F.x, F.y, 14, ['#ffd76a', '#fff2a8'], 10, 'coin');
   if (id === 'field') log('新的田地开放了，农夫会去清理');
   if (o.item.region) log(`${o.item.name}的篱笆门打开了`);
@@ -1090,9 +1091,9 @@ function board() {
     const ready = S.animals.filter(a => a.ready > 0);
     const eggs = ready.filter(a => a.kind === 'chicken').reduce((n, a) => n + a.ready, 0);
     if (eggs && space > 0) post('collect', 72, COOP_DOOR, () => eggTask(), PENS.coop.bld, 'coop');
-    const big = ready.filter(a => a.kind !== 'chicken');
+    const big = ready.filter(a => a.kind !== 'chicken' && !animalSkipped(a));
     if (big.length && space > 0) { const a = rngNear(big.map(animalSpot)); if (a) post('collect', 72, a, () => milkTask(a.an)); }
-    const lonely = S.animals.filter(a => !a.pet);
+    const lonely = S.animals.filter(a => !a.pet && !animalSkipped(a));
     if (lonely.length && T < 18 * 60) { const a = rngNear(lonely.map(animalSpot)); if (a) post('pet', 26, a, () => petTask(a.an)); }
     const short = S.hay + inTroughs < need; // tonight's feed is not covered: buying hay beats almost everything
     if (!machAllFed() && S.hay < need * 2 && S.coins >= AN.HAY.price * need && (short || T < 17 * 60)) post('hay', short ? 80 + late : 54, STALL_SPOT, sellTask);
@@ -1531,15 +1532,20 @@ function giftAtStall() {
 function loveStatus() { // v5.1.1: HUD heart meter, today's gains, and the next milestone
   const fam = S.family, max = FAM.LOVE_MAX, tier = WD.HOUSE_TIERS[S.eff.house || 0];
   const babies = fam.kids.filter(k => FAM.kidStage(k, S.day) === 'baby').length;
-  const people = 1 + S.members.length + babies;
   const inlaws = spousesIn(); // v5.11.0.19: a married child's husband or wife is family too (they live in the new house, so the manor's room count is unchanged)
+  const GR = (typeof g3Status === 'function') ? g3Status() : []; // v5.12.8: grandchildren (and their spouses once married) also live in the new houses
+  const mates = GR.filter(q => q.short === '成家' && q.mate);
+  const c = FAM.census({ members: S.members.length, babies, inlaws: inlaws.length, grand: GR.length, mates: mates.length, manorPop: tier.pop });
   const today = (fam.today && fam.today.day === S.day) ? fam.today : { chat: 0, gift: 0, giftName: '', sales: 0 };
   let hint;
   if (fam.moved) {
     const kids = fam.kids.map(k => FAM.kidLine(k, S.day));
-    const nk = FAM.kidText(FAM.nextKid(fam, S.day, tier.pop)); // v5.3: 「小豆还有 N 天到来」
+    const nk = FAM.kidText(FAM.nextKid(fam, S.day, tier.pop)); // v5.3: 「小豆还有 N 天到来」; still the manor's rooms
     const sps = inlaws.map(q => `${q.name}（${kidName(q.kid)}的爱人）`);
-    hint = `阿禾已经住在农场。家人：农夫、阿禾${kids.length ? '、' + kids.join('、') : ''}${sps.length ? '、' + sps.join('、') : ''}。${tier.name}，${people}/${tier.pop} 人${inlaws.length ? `；新房子里还有 ${inlaws.length} 位家人` : ''}。` + (nk ? nk + '。' : '');
+    const grs = GR.map(q => `${q.name}（${q.short}）`);
+    const gsp = mates.map(q => `${q.mate}（${q.name}的爱人）`);
+    const housed = inlaws.map(q => q.name).concat(GR.map(q => q.name), mates.map(q => q.mate));
+    hint = `阿禾已经住在农场。家人：农夫、阿禾${kids.length ? '、' + kids.join('、') : ''}${sps.length ? '、' + sps.join('、') : ''}${grs.length ? '、' + grs.join('、') : ''}${gsp.length ? '、' + gsp.join('、') : ''}。${tier.name}最多住 ${tier.pop} 人${housed.length ? `；新房子里还住着 ${housed.join('、')}` : ''}，一共 ${c.people}/${c.pop} 人。` + (nk ? nk + '。' : '');
   } else if (!fam.met) hint = '去集市逛逛，就能认识店主阿禾。';
   else if (fam.love >= max && S.eff.house >= 1) hint = '好感已满，她答应明天搬过来。';
   else if (fam.love >= max) hint = '已满，等待大木屋';
@@ -1551,9 +1557,8 @@ function loveStatus() { // v5.1.1: HUD heart meter, today's gains, and the next 
   const total = today.chat + today.gift + today.sales;
   const todayText = bits.length ? ('今天：' + bits.join('，') + '，共 +' + total) : (fam.moved ? '' : '今天还没去集市');
   if (HM && fam.moved) { const notes = fam.kids.map(k => HM.kidNote(S.home, k.id, k.name)).filter(Boolean); if (notes.length) hint += notes.join('；') + '。'; } // v5.9.0
-  const all = people + inlaws.length, room = tier.pop + inlaws.length;
-  return { home: HM ? homeStatus() : null, met: fam.met, moved: fam.moved, love: fam.love, max, people: all, pop: room, manor: people, manorPop: tier.pop, inlaws: inlaws.map(q => q.name), today, todayText, hint, nextKid: FAM.nextKid(fam, S.day, tier.pop),
-    label: fam.moved ? `一家 ${all}/${room}` : `${fam.love}/${max}`, title: fam.moved ? '家人' : '阿禾' };
+  return { home: HM ? homeStatus() : null, met: fam.met, moved: fam.moved, love: fam.love, max, people: c.people, pop: c.pop, manor: c.manor, manorPop: c.manorPop, inlaws: inlaws.map(q => q.name), grand: GR.map(q => q.name), mates: mates.map(q => q.mate), today, todayText, hint, nextKid: FAM.nextKid(fam, S.day, tier.pop),
+    label: fam.moved ? `一家 ${c.people}/${c.pop}` : `${fam.love}/${max}`, title: fam.moved ? '家人' : '阿禾' };
 }
 // v5.11.0.19: the married children's partners, from the save (S.home.wed), so the count does not wait for their actor
 function spousesIn() {
@@ -1884,7 +1889,64 @@ function unstick(a) { // step a person who stands off the farm's walkable area (
 function giveUp(k, why) { // drop the current job; a tree job skips that tree for today
   if (k.tree) TREE_SKIP.set(k.tree.id, S.day); STUCK_STATS.giveup++;
   noteLog('event', { type: 'giveup', who: F.id || 'farmer', kind: k.kind || null, why, tree: k.tree ? k.tree.id : null });
-  F.task = null; F.moving = false; unstick(F);
+  F.task = null; F.moving = false; unstick(F); releaseOrphanHolds();
+}
+// ---- v5.12.9 pets and animals do not stay stuck (two lamp posts, the north fence and the house wall close a pocket of eight cells
+// in front of the house; a pet that spawned or napped there could never get out, and a job that was dropped left its animal frozen) ----
+const PET_UNSTICK_R = 6, PET_CHECK_MIN = 30; // nav cells searched for a way back; game minutes between looks (also whenever the map is rebuilt)
+const POCKET_MAX = 160; // cells: a walkable patch of this size or smaller, cut off from the farm, is a pocket; a bigger one is a place of its own (a fenced region, the far shore)
+let AREA_SIZES = { g: null, m: new Map() };
+function areaSize(g, a) { if (AREA_SIZES.g !== g) { const L = NAV.areas(g), m = new Map(); for (let i = 0; i < L.length; i++) if (L[i] >= 0) m.set(L[i], (m.get(L[i]) || 0) + 1); AREA_SIZES = { g, m }; } return AREA_SIZES.m.get(a) || 0; }
+function walledOff(g, x, y, home, resting) { // standing here, the farm's walkable area cannot be reached: a pocket of its own, or a rail / lamp edge that snaps into one
+  const here = NAV.areaOf(g, x, y); if (here === home) return false;
+  if (here >= 0) return areaSize(g, here) <= POCKET_MAX; if (resting) return true; // a pet that has stopped on a lamp's base or a fence rail is moved off it; one passing over is left alone
+  const w = NAV.nearestWalkable(g, x, y, 6); return !!w && NAV.areaOf(g, w.x, w.y) !== home;
+}
+function unstickPet(v, dm) { // a pet standing in a walled-off pocket of the yard steps back onto the farm's walkable area; true if it moved
+  v._pkT = (v._pkT || 0) - dm; if (v._pk === navVer && v._pkT > 0) return false; v._pkT = PET_CHECK_MIN;
+  const g = ensureNav(); v._pk = navVer;
+  const home = NAV.areaOf(g, DOOR.x, DOOR.y); if (!walledOff(g, v.x, v.y, home, Math.hypot(v.tx - v.x, v.ty - v.y) < 0.6)) return false;
+  const q = NAV.nearestInArea(g, v.x, v.y, home, PET_UNSTICK_R, inFarmOrTown); if (!q) return false;
+  (STUCK_STATS.last || (STUCK_STATS.last = [])).push([v.pet ? v.pet.id : 'pet', [Math.round(v.x * 10) / 10, Math.round(v.y * 10) / 10], Math.round(q.x), Math.round(q.y), 'pet']); if (STUCK_STATS.last.length > 20) STUCK_STATS.last.shift();
+  v.x = q.x; v.y = q.y; v.via = null; v._nav = -1; STUCK_STATS.pet = (STUCK_STATS.pet || 0) + 1; return true;
+}
+// v5.13.1 a pet whose walk TARGET is inside a walled-off pocket never gets there: it paces at the fence / lamp base, is stepped back by
+// unstickPet, paces again, and (a cat or dog only picks its next spot on arriving) never chooses another one. The spawn spot (6..20 east of
+// the door, 6..14 south) lands in the front-lawn pocket, and 5.12.9's rescue deliberately kept the target. Retarget it onto the farm's walkable area.
+function fixPetTarget(v, dm) {
+  const key = Math.round(v.tx * 2) + ',' + Math.round(v.ty * 2) + ',' + navVer; v._ptT = (v._ptT || 0) + dm; v._ptP = v._ptP || 0;
+  if (v._ptK !== key) { v._ptK = key; const g = ensureNav(), home = NAV.areaOf(g, DOOR.x, DOOR.y), here = NAV.areaOf(g, v.x, v.y);
+    if (here === home && walledOff(g, v.tx, v.ty, home, true)) { const q = NAV.nearestInArea(g, v.tx, v.ty, home, PET_UNSTICK_R, inFarmOrTown);
+      if (q) { v.tx = q.x; v.ty = q.y; v.via = null; v._ptK = Math.round(q.x * 2) + ',' + Math.round(q.y * 2) + ',' + navVer; STUCK_STATS.petTarget = (STUCK_STATS.petTarget || 0) + 1; return; } } }
+  // safety net for any other target a pet cannot reach: no progress for 20 game minutes while still far from it -> forget it and choose anew
+  if (Math.hypot(v.tx - v.x, v.ty - v.y) < 1.5 || Math.hypot(v.x - (v._ptX || 0), v.y - (v._ptY || 0)) > 1.5 || v._ptP !== navVer) { v._ptX = v.x; v._ptY = v.y; v._ptT = 0; v._ptP = navVer; return; }
+  if (v._ptT > 20) { v.tx = v.x; v.ty = v.y; v.via = null; v.wait = 0; v.job = null; v._ptT = 0; STUCK_STATS.petNoProgress = (STUCK_STATS.petNoProgress || 0) + 1; }
+}
+let PET_SPOTS = { ver: -1, m: new Map() };
+function petSpot(x, y) { // a resting place for a pet (the porch at night, indoors in rain): never a cell the lamps, the fence and the house wall have closed off
+  const g = ensureNav(); if (PET_SPOTS.ver !== navVer) PET_SPOTS = { ver: navVer, m: new Map() };
+  const key = Math.round(x * 2) + ',' + Math.round(y * 2); let r = PET_SPOTS.m.get(key); if (r) return r;
+  const home = NAV.areaOf(g, DOOR.x, DOOR.y); r = { x, y };
+  if (walledOff(g, x, y, home, true)) { const q = NAV.nearestInArea(g, x, y, home, PET_UNSTICK_R, inFarmOrTown); if (q) r = q; }
+  if (PET_SPOTS.m.size > 400) PET_SPOTS.m.clear(); PET_SPOTS.m.set(key, r); return r;
+}
+function petGo(v, x, y) { const q = petSpot(x, y); setWalkTarget(v, q.x, q.y); }
+const ANIMAL_SKIP = new Map(); // animal id -> day somebody gave up on a job with it (a pat, a milking, a pig to follow)
+const animalSkipped = a => ANIMAL_SKIP.get(a.id) === S.day;
+const JOB_MAX_MIN = 45; // game minutes a person may spend beside an animal for one job (4-12 min of work) before it is dropped
+function snapStand(k) { // a job's stand spot is one a person can reach: beside an animal it can fall inside a coop, a hay pile, a rock or the pond's rim (blocked cells)
+  if (!k || !k.to || !(k.tile || k.an) || k.rest || k.kind === 'play-chase') return false;
+  const g = ensureNav(), c = NAV.cellOf(g, k.to.x, k.to.y); if (NAV.cellCost(g, c[0], c[1]) !== NAV.BLOCKED) return false;
+  let area = NAV.areaOf(g, F.x, F.y); if (area < 0) area = NAV.areaOf(g, DOOR.x, DOOR.y);
+  const q = NAV.nearestInArea(g, k.to.x, k.to.y, area, STAND_SNAP_R, inFarmOrTown); if (!q) return false;
+  k.to = { x: q.x, y: q.y }; k.via = null; STUCK_STATS.snap = (STUCK_STATS.snap || 0) + 1; return true;
+}
+const STAND_SNAP_R = 4; // nav cells searched for a free spot beside the job
+function releaseOrphanHolds() { // an animal is held still while somebody works on it; if that job was dropped (given up, a wedding call, an error) let it go
+  let any = false; for (const v of AV.values()) if (v.hold) { any = true; break; } if (!any) for (const v of PV.values()) if (v.hold) { any = true; break; } if (!any) return;
+  const live = new Set(); for (const a of [FARMER, ...S.members, ...SPOUSES]) { const k = a && a.task; if (!k) continue; if (k.an) live.add(k.an.id); if (k.tile) live.add(k.tile); }
+  for (const [id, v] of AV) if (v.hold && !live.has(id) && !live.has(v)) { v.hold = 0; STUCK_STATS.release = (STUCK_STATS.release || 0) + 1; }
+  for (const v of PV.values()) if (v.hold && !live.has(v)) { v.hold = 0; STUCK_STATS.release = (STUCK_STATS.release || 0) + 1; }
 }
 const treeGone = t => !t || t.stage !== 'tree' || !S.trees.includes(t);
 function stepActorInner(dm) {
@@ -1893,9 +1955,11 @@ function stepActorInner(dm) {
   if (F.task && F.task.tree && treeGone(F.task.tree)) { F.task = null; F.moving = false; } // v5.12.7: someone else felled it, or it was cleared
   // v5.12.7: at 17:30 drop a long fish or a long walk and go (chooseTask only runs when the current job ends; walking over can start from 16:30 once free)
   if (F.task && F.task.kind !== 'party' && HM && (S.t % 1440) >= HM.WED.from) { const wt = weddingTask(); if (wt) { F.task = null; F.moving = false; } }
-  if (!F.task) { unstick(F); F.task = nextTask(); F.task.work = 0; if (!(F.task.keepVia && F.task.via && F.task.via.length)) F.task.via = routeVia(F, F.task.to); F._nav = navVer; if (me) S.label = F.task.label; if (F.task.label !== '回家睡觉' || !F.home) F.home = false; }
-  else if (F._nav !== navVer && !F.task.keepVia) { F.task.via = routeVia(F, F.task.to); F._nav = navVer; }
+  if (!F.task) { unstick(F); F.task = nextTask(); F.task.work = 0; snapStand(F.task); if (!(F.task.keepVia && F.task.via && F.task.via.length)) F.task.via = routeVia(F, F.task.to); F._nav = navVer; if (me) S.label = F.task.label; if (F.task.label !== '回家睡觉' || !F.home) F.home = false; }
+  else if (F._nav !== navVer && !F.task.keepVia) { // the map was rebuilt: plan the walk again, unless the person is already standing at the job (a re-plan from a blocked spot walked them off it and back, again and again)
+    snapStand(F.task); if (Math.hypot(F.task.to.x - F.x, F.task.to.y - F.y) > 0.5) F.task.via = routeVia(F, F.task.to); F._nav = navVer; }
   const k = F.task;
+  if (k.an && k.kind !== 'party' && Math.hypot(k.to.x - F.x, k.to.y - F.y) < 12) { k._age = (k._age || 0) + Math.min(dm, 3); if (k._age > JOB_MAX_MIN) { ANIMAL_SKIP.set(k.an.id, S.day); giveUp(k, 'timeout'); return; } } // v5.12.9: an animal job that drags on is dropped (the animal is let go), and that animal is left alone for the day
   if (k && k.kind === 'play-chase') followInsect(k);
   const via0 = k.via ? k.via.length : 0;
   while (k.via && k.via.length && Math.hypot(k.via[0].x - F.x, k.via[0].y - F.y) <= 0.5) k.via.shift();
@@ -2427,6 +2491,7 @@ const worksCtx = () => ({ plots: S.plots, regions: S.eff.regions, works: S.works
 const workersNow = () => 1 + S.members.filter(m => m.role === 'partner' || m.role === 'teen' || m.role === 'child').length;
 SIM.gate = (id, have) => { // shop gates the plain levels cannot express (the shop card shows the text)
   if (id === 'cottage' && HM) return homeGate(have); // v5.9.0
+  if (HM && HM.UP && HM.UP.ids.includes(id)) return kidUpGate(id, have); // v5.13.0
   if (id === 'town' && TN) return have ? null : TN.gate({ plots: S.plots, schoolDays: TN.schoolDays(S.town) }); // v5.8.0
   if (id === 'eastave' && EA) return have ? null : EA.gateAve({ town: townOpen(), lv: townLv() });
   if (FXP && FXP.BY[id]) return have ? null : FXP.gate(id, xpfGateCtx()); // v5.12.4
@@ -2450,6 +2515,7 @@ const revealSteps = id => { // the outside conditions behind a gate, in order; e
   const moved = !!S.family.moved;
   if (id === 'town') return [moved, !!(S.plots.eroad && S.plots.eroad.mod === 'road'), TN ? TN.schoolDays(S.town) > 0 || S.family.kids.length > 0 : true];
   if (id === 'cottage') return [moved, plotMod('meadow', 'field'), S.family.kids.length > 0];
+  if (HM && HM.UP && HM.UP.ids.includes(id)) { const k = HM.UP.ids.indexOf(id); return [moved, S.family.kids.length > k, (S.up.cottage | 0) > k, HM.isMarried(S.home, HM.upKid(id))]; } // v5.13.0: hidden until that child is close to moving out
   if (FXP && FXP.BY[id]) { const c = xpfGateCtx(); return [c.inn, id === 'xppick' ? c.orchard : id === 'xppet' ? c.coop || c.fold : id === 'xptour' ? c.avenue : id === 'xpcraft' ? c.diner : c.any]; } // v5.12.4
   if (PW.WORKS[id]) return [moved, plotMod('workshop')];
   if (id === 'wheel') return [moved, plotMod('dam')];
@@ -3065,7 +3131,7 @@ function partyPlanNow() {
   const ph = W ? 'w' + DC.wedPhase(T) : DC.partyPhase(T), key = [L.key, ph, partyReg.keys.join(',')].join('|');
   if (partyPlanC.key !== key) { // v5.11.0.21: a wedding evening opens with the ceremony; afterwards the couple sit at the table first
     // v5.11.0.23: the family (farmer, members, spouses) sit before town guests, so a cramped ceremony still has 阿禾 in the rows
-    const fam = new Set(['farmer'].concat(S.members.map(m => m.id), (typeof SPOUSES !== 'undefined' ? SPOUSES : []).map(s => s.id)));
+    const fam = new Set(['farmer'].concat(S.members.map(m => m.id), SPOUSES.map(s => s.id)));
     const keys = couple ? couple.filter(k => partyReg.keys.includes(k)).concat(partyReg.keys.filter(k => !couple.includes(k) && fam.has(k)), partyReg.keys.filter(k => !couple.includes(k) && !fam.has(k))) : partyReg.keys, roster = keys.map(k => ({ key: k, kid: partyReg.kid[k] }));
     partyPlanC = { key, plan: W ? DC.weddingPlan(W, roster, couple, DC.wedPhase(T), L.extra) : DC.partyPlan(area, L.lawn, roster, ph, L.extra) }; }
   return partyPlanC.plan;
@@ -3784,6 +3850,40 @@ function homeGate(have) {
   const sites = HM.freeSites(S.plots, S.home.houses).length;
   return (homeGateVal = HM.houseGate({ moved: S.family.moved, have, sites, room: sites && homeSpot() ? 1 : 0, want, free }));
 }
+// ---- v5.13.0 扩建: 小豆家 / 小米家 grow like the farmhouse (shop levels kidhouse0 / kidhouse1 -> h.lv on that child's house) ----
+function kidHouseTiers() { // copies the shop levels onto the houses (h.lv is runtime only; the save keeps the shop levels). -> changed
+  if (!HM || !HM.UP || !S.home || !S.up) return false; let ch = false;
+  for (const h of S.home.houses) { const k = h.kid ? HM.KID_IDS.indexOf(h.kid) : -1, lv = k >= 0 ? Math.min(HM.UP.levels.length, S.up[HM.UP.ids[k]] | 0) : 0;
+    if ((h.lv | 0) !== lv) { if (lv) h.lv = lv; else delete h.lv; ch = true; } }
+  return ch; }
+let kidUpKey = {}, kidUpVal = {};
+function kidGrowWhy(h, lv) { // room behind the house, and the paths round it still open with the bigger walls
+  const ref = S.home.houses.indexOf(h);
+  const why = HM.growWhy(h, lv, { others: S.home.houses.filter(q => q !== h).map(q => HM.layout(q).foot), avoid: homeAvoid(ref) });
+  if (why) return why;
+  const L = HM.layout(Object.assign({}, h, { lv })), g = ensureNav(), gate = (HM.siteOf(h.site) || {}).gate || NAV.LAYOUT.DOOR;
+  if (DC && !DC.keepsPaths(g, L.block, entrySpots().concat([L.door, gate]), NAV.LAYOUT.DOOR)) return '房子再大就会把路堵上（先把房子挪到宽一点的地方）';
+  if (DC && kidPocket(g, L)) return '房子再大会围出一个走不进去的角落（先把房子挪到宽一点的地方）'; // PR #126: nobody gets walled in
+  return null; }
+function kidPocket(g, L) { // any open ground near the house that people reach now but not with the bigger walls
+  const f = L.foot, before = DC.reach(g, NAV.LAYOUT.DOOR, []), after = DC.reach(g, NAV.LAYOUT.DOOR, [L.block]);
+  for (let y = f[1] - 16; y <= f[3] + 16; y += g.cell) for (let x = f[0] - 16; x <= f[2] + 16; x += g.cell) {
+    if (x > L.block[0] - g.cell && x < L.block[2] + g.cell && y > L.block[1] - g.cell && y < L.block[3] + g.cell) continue;
+    const [i, j] = NAV.cellOf(g, x, y); if (i < 0 || j < 0 || i >= g.w || j >= g.h) continue; const c = j * g.w + i;
+    if (before[c] && !after[c]) return true; }
+  return false; }
+function kidUpGate(id, have) {
+  const kid = HM.upKid(id), h = HM.isMarried(S.home, kid) ? HM.houseOf(S.home, kid) : null, name = (FAM.KID_NAMES || ['小豆', '小米'])[HM.KID_IDS.indexOf(kid)];
+  const key = [have, S.eff.house | 0, h ? [h.site, h.x, h.y, h.m, h.built, h.lv | 0].join(':') : '-', S.home.houses.length, S.decor.placed.length, S.works.hives.length, S.trees.length, JSON.stringify(S.plots)].join('|');
+  if (kidUpKey[id] === key) return kidUpVal[id]; kidUpKey[id] = key;
+  const house = !!(h && h.built), main = S.eff.house | 0, base = HM.upGate({ have, name, house, main });
+  return (kidUpVal[id] = base || (house && have < HM.UP.levels.length ? kidGrowWhy(h, have + 1) : null)); }
+function kidHouseBought(id, lv) {
+  const kid = HM.upKid(id), h = HM.houseOf(S.home, kid), name = (FAM.KID_NAMES || ['小豆', '小米'])[HM.KID_IDS.indexOf(kid)]; kidUpKey = {};
+  if (!h) return; const L = HM.layout(h);
+  for (const a of [FARMER, ...S.members, ...SPOUSES]) if (a.x > L.block[0] - 1 && a.x < L.block[2] + 1 && a.y > L.block[1] - 1 && a.y < L.block[3] + 1) { a.x = L.door.x; a.y = L.door.y + 1; a.path = []; } // nobody is left inside the new walls
+  if (HOME_ON) { HA.sync(true); HA.repaintAt && HA.repaintAt(L.foot); } markNavDirty();
+  log(`${name}家扩建成了${HM.UP.names[lv]}，小田和鸡蛋的收入 +${Math.round(HM.UP.bonus[lv] * 100)}%`); burst(h.x, h.y, 26, [Wd[3], Wd[4], '#fff2a8'], 16, 'wood'); }
 function homeBought() {
   const s = homeSpot(); if (!s) return;
   S.home.houses.push({ site: s.site, x: s.x, y: s.y, m: s.m, d: S.day, built: 0, kid: null, tiles: [], eggs: 0, hens: HM.HENS }); homeGateKey = '';
@@ -4486,7 +4586,7 @@ function homeJobs(h) { const out = [], rain = WX && WX.isRaining(S.weather, S.da
     else if (!t.crop) out.push({ k: 'plant', t }); }
   if (h.eggs !== S.day && S.t % 1440 >= 7 * 60 && h.hens > 0 && !(h._eggBy && h._eggBy !== F && S.t - (h._eggT || 0) < 30)) out.push({ k: 'eggs', at: L.eggs });
   return out; }
-function homeEarn(h, g, x, y) { if (!(g > 0)) return; S.coins += g; S.earned += g; S.todayEarn += g; S.home.earn += g; h._today = (h._todayDay === S.day ? h._today | 0 : 0) + g; h._todayDay = S.day;
+function homeEarn(h, g, x, y) { if (!(g > 0)) return; g = Math.round(g * HM.earnMul(h)); S.coins += g; S.earned += g; S.todayEarn += g; S.home.earn += g; h._today = (h._todayDay === S.day ? h._today | 0 : 0) + g; h._todayDay = S.day;
   noteLog('income', 'crops', g); popText(x, y, 14, '+' + g, '#ffd76a'); }
 function homeJobTask(h, j) {
   const t = j.t, at = t ? { x: t.x, y: t.y + 5 } : { x: j.at.x, y: j.at.y }, who = F;
@@ -4615,7 +4715,7 @@ function homeDraw(list) {
 }
 function homeRestore(s) {
   const held = (s.home && s.home.held) || [];
-  S.home = HM.valid(s.home); for (const h of S.home.houses) h._tiles = null; homeTilesSync(); SPOUSES.length = 0; spouseSync(); HENS_VIEW.length = 0; homeGateKey = '';
+  S.home = HM.valid(s.home); kidHouseTiers(); for (const h of S.home.houses) h._tiles = null; homeTilesSync(); SPOUSES.length = 0; spouseSync(); HENS_VIEW.length = 0; homeGateKey = '';
   for (const k of HM.KID_IDS) { const h = HM.isMarried(S.home, k) ? HM.houseOf(S.home, k) : null, m = memberOf(k); if (h && m) { const d = HM.layout(h).door; m.x = d.x; m.y = d.y; } }
   const night = FARMER.sleeping; for (const sp of SPOUSES) { sp.sleeping = night; sp.home = true; }
   // v5.11.0.30: put mid-help cargo back (HM.valid drops held; live state lives on the spouse)
@@ -5038,7 +5138,7 @@ function petSprite(p) { const key = p.kind + ':' + p.coat; let s = PET_SPR[key];
 const anRng = mulberry32(99173), ASPEED = { chicken: 1.6, sheep: 1.1, cow: 0.9, pig: 1.0 };
 function animalView(a) { let v = AV.get(a.id); if (!v) { const R0 = PENS[homeOf(a)].roam; v = { x: R0[0] + anRng() * (R0[2] - R0[0]), y: R0[1] + anRng() * (R0[3] - R0[1]), tx: 0, ty: 0, wait: anRng() * 20, flip: anRng() < 0.5, graze: 0, step: 0, hold: 0, id: a.id, sim: a }; v.tx = v.x; v.ty = v.y; AV.set(a.id, v); } return v; }
 function stepAnimals(dm) {
-  stepPets(dm); stepPondFish(dm);
+  releaseOrphanHolds(); stepPets(dm); stepPondFish(dm);
   if (!S.animals.length) return;
   const T = S.t % 1440, night = T >= BEDTIME - 30 || T < WAKE, raining = !!(WX && WX.isRaining(S.weather, S.day, S.t));
   for (const a of S.animals) { const v = animalView(a); v.sim = a;
@@ -5120,10 +5220,11 @@ function stepPets(dm) {
     if (pack.length) { beginDogSurprise(pack[Math.floor(petRng() * pack.length)], S.dogPlan.kind); S.dogPlan.done = true; }
   }
   for (const p of PETS_LIVE) { const v = petView(p), dog = p.kind === 'dog', k = dog ? dogs++ : cats++;
+    if (!v.hold) { unstickPet(v, dm); fixPetTarget(v, dm); }
     if (v.hold) { v.pose = 5; continue; } // happy face while being patted
     let speed = dog ? 4.2 : 2.4;
     if (night || (WX && WX.isRaining(S.weather, S.day, S.t)) || FARMER.home) { const bed = petBed(dog, k); // v5.10.3: a cat bed / dog house of its own
-      if (bed) setWalkTarget(v, bed.x, bed.y); else setWalkTarget(v, DOOR.x + 12 + (dog ? k * 7 : -14 - k * 6), DOOR.y + 5 + (k % 2) * 3); v.wait = 0; v.job = null; }
+      if (bed) petGo(v, bed.x, bed.y); else petGo(v, DOOR.x + 12 + (dog ? k * 7 : -14 - k * 6), DOOR.y + 5 + (k % 2) * 3); v.wait = 0; v.job = null; }
     else if (dog && herdDog(p, v)) speed = 5.2; // v5.6.0: herding the sheep out / home
     else if (dog) {
       const arriving = Math.hypot((v.tx || 0) - v.x, (v.ty || 0) - v.y) < 0.6;
@@ -5131,13 +5232,13 @@ function stepPets(dm) {
       if (!v.job) {
         const ctx = dogCtx(), bed = petBed(true, k); v.job = AN.pickDogJob(p, ctx, petRng);
         if (bed && !v.job.surprise && petRng() < 0.3) v.job = { kind: 'house', wait: 60 + petRng() * 60 }; // v5.10.3: a dog with a house likes lying at its door
-        const t = v.job.kind === 'house' ? bed : dogTarget(v.job.kind, ctx); v.job.x = t.x; v.job.y = t.y; setWalkTarget(v, t.x, t.y); v.wait = v.job.wait;
-      } else if (!arriving) { setWalkTarget(v, v.job.x, v.job.y); const far = Math.hypot(v.job.x - v.x, v.job.y - v.y); if (far > 26) speed = WALK * S.eff.walk * 1.05; }
+        const t = v.job.kind === 'house' ? bed : dogTarget(v.job.kind, ctx); v.job.x = t.x; v.job.y = t.y; petGo(v, t.x, t.y); v.wait = v.job.wait;
+      } else if (!arriving) { petGo(v, v.job.x, v.job.y); const far = Math.hypot(v.job.x - v.x, v.job.y - v.y); if (far > 26) speed = WALK * S.eff.walk * 1.05; }
     }
     else { // cat: nap somewhere sunny, sometimes come and sit by the farmer
       const d0 = Math.hypot(v.tx - v.x, v.ty - v.y);
       if (d0 < 0.4) { v.wait -= dm; if (v.wait <= 0) { const spots = WD.NAP_SPOTS.filter(napOpen), near = petRng() < 0.25 && (WD.areaAt(FARMER.x, FARMER.y) === 'home' || S.eff.regions.includes(WD.areaAt(FARMER.x, FARMER.y)));
-        const n = near && dry(FARMER.x + 8, FARMER.y + 4) ? { x: FARMER.x + 8, y: FARMER.y + 4 } : spots[Math.floor(petRng() * spots.length)]; setWalkTarget(v, n.x + (petRng() - 0.5) * 6 + k * 5, n.y + (petRng() - 0.5) * 4); v.wait = 60 + petRng() * 150; v.idle = 0; } } }
+        const n = near && dry(FARMER.x + 8, FARMER.y + 4) ? { x: FARMER.x + 8, y: FARMER.y + 4 } : spots[Math.floor(petRng() * spots.length)]; petGo(v, n.x + (petRng() - 0.5) * 6 + k * 5, n.y + (petRng() - 0.5) * 4); v.wait = 60 + petRng() * 150; v.idle = 0; } } }
     const hop = nextHop(v, { x: v.tx, y: v.ty }), dx = hop.x - v.x, dy = hop.y - v.y, d = Math.hypot(dx, dy);
     if (d > 0.4) { const st = Math.min(d, speed * dm); v.x += dx / d * st; v.y += dy / d * st; v.step += st; v.idle = 0; v.pose = Math.floor(v.step / 2.5) % 2;
       const sx = dx * CA - dy * SA; if (Math.abs(sx) > 0.2) v.flip = sx < 0; continue; }
@@ -5322,9 +5423,23 @@ function syncResortJoin() { // open the beach path / 宅园 path, hide trees on 
 const FONT = { 0: '111101101101111', 1: '010110010010111', 2: '111001111100111', 3: '111001111001111', 4: '101101111001001', 5: '111100111001111', 6: '111100111101111', 7: '111001001001001', 8: '111101111101111', 9: '111101111001111', '+': '000010111010000', Z: '111001010100111', '♥': '101111111010000' };
 function pixText(s, x, y, col, sc = 1) {
   const w = s.length * 4 * sc - sc; x = Math.round(x - w / 2); y = Math.round(y);
+  // perf: one fillRect per lit pixel (five with the outline) was ~100 canvas calls for the sleeping Zs. Each pass now marks its pixels with a
+  // coverage count (the outline rects of neighbouring pixels overlap, and a translucent text blended them more than once), merges equal
+  // counts into row runs and equal-span stacks, and fills each count's path that many times: the same pixels as the fillRect version.
   for (const pass of [0, 1]) { ctx.fillStyle = pass ? col : Ink[0];
+    const cov = new Map(), add = (px, py) => { for (let j = 0; j < sc; j++) for (let k = 0; k < sc; k++) { const key = (py + j) * 65536 + (px + k + 32768); cov.set(key, (cov.get(key) || 0) + 1); } };
     [...s].forEach((ch, i) => { const g = FONT[ch]; if (!g) return; for (let k = 0; k < 15; k++) if (g[k] === '1') { const gx = x + (i * 4 + k % 3) * sc, gy = y + Math.floor(k / 3) * sc;
-      if (pass) ctx.fillRect(gx, gy, sc, sc); else for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) ctx.fillRect(gx + ox, gy + oy, sc, sc); } }); }
+      if (pass) add(gx, gy); else { add(gx + 1, gy); add(gx - 1, gy); add(gx, gy + 1); add(gx, gy - 1); } } });
+    const byN = new Map(); for (const [key, n] of cov) { let a = byN.get(n); if (!a) byN.set(n, a = []); a.push(key); }
+    for (const [n, keys] of byN) {
+      keys.sort((p, q) => p - q); const open = new Map(), out = []; let a = keys[0], b = a;
+      for (let i = 1; i <= keys.length; i++) { const v = keys[i];
+        if (v === undefined || v !== b + 1 || Math.floor(v / 65536) !== Math.floor(b / 65536)) { const yy = Math.floor(a / 65536), x0 = a - yy * 65536 - 32768, w = b - a + 1, id = x0 + ',' + w, o = open.get(id);
+          if (o && o.y + o.h === yy) o.h++; else { const r = { x: x0, y: yy, w, h: 1 }; out.push(r); open.set(id, r); } a = v; b = v; }
+        else b = v; }
+      ctx.beginPath(); for (const r of out) ctx.rect(r.x, r.y, r.w, r.h); for (let t = 0; t < n; t++) ctx.fill();
+    }
+  }
 }
 function dayLight(T) { const h = T / 60; if (h >= 6.3 && h < 17.5) return 0; if (h >= 17.5 && h < 20.5) return (h - 17.5) / 3; if (h >= 20.5 || h < 4.5) return 1; return Math.max(0, 1 - (h - 4.5) / 1.8); }
 function sunsetFade(T) { // v5.10.8: 0 at 17:00, full by 17:20, full until 18:40, 0 at 19:00 (smoothstep edges)
@@ -6154,12 +6269,14 @@ function hud() {
   const loveNew = document.getElementById('loveNew'); if (loveNew) loveNew.hidden = !!S.seenLove; // v5.11.0.39: ← new until the family panel is opened once
   // v5.11.0.10: the open heart tip belongs to ui.js (drawLoveTip: hint + each child's classmates + 镇上的人 + 民宿留言本). Rewriting it
   // here every frame with only the hint wiped the closeness rows a frame after ui.js drew them, so the hearts never stayed on screen.
-  document.getElementById('log').innerHTML = S.log.map((s, i) => {
+  // perf: the log and the fishing box were rebuilt as strings every frame (the fish icons are data URLs: ~19 KB a frame); rebuild only when they change
+  const logEl = document.getElementById('log'), logKey = S.log.join('\u0001') + '|' + (lastCatch ? lastCatch.line + (lastCatch.url ? 1 : 0) : '');
+  if (logEl.__k !== logKey) logEl.__k = logKey, logEl.innerHTML = S.log.map((s, i) => {
     if (i === 0 && lastCatch && lastCatch.line === s && lastCatch.url) return `<div><img class="log-bug" alt="" src="${lastCatch.url}">${s}</div>`;
     return `<div>${s}</div>`;
   }).join('');
-  const box = document.getElementById('catches');
-  if (box) {
+  const box = document.getElementById('catches'), c0 = S.catches[0], boxKey = S.day + '|' + S.fishGold + '|' + S.catches.length + '|' + (c0 ? c0.day + c0.id + c0.gold + c0.name + (c0.water || '') : '');
+  if (box && (box.__k !== boxKey || box.__c0 !== c0)) { box.__k = boxKey; box.__c0 = c0;
     const today = S.catches.filter(c => c.day === S.day), recent = S.catches.slice(0, 8);
     if (!recent.length) box.hidden = true;
     else { box.hidden = false; box.innerHTML = `<div class="h">今日钓到 ${today.length} 条` + (S.fishGold ? ` · 累计卖出 ${S.fishGold} 金` : '') + `</div>` +
@@ -6501,11 +6618,18 @@ function glowTick(dt) {
   }
 }
 let last = 0;
+// perf: nobody touching the screen = nothing to see move quickly. 60 fps while there is input (and for the first 8 s after loading),
+// 20 fps after 8 s without any, 15 fps after 45 s. Game time follows real elapsed time (dt below), so the speed does not change.
+// xhs: use performance.now() (not the rAF timestamp). After a long game.js task the rAF "now" can be an earlier vsync,
+// which made dt negative, skipped stepSim, and left the farmer hidden in the house until a later frame.
+let lastInput = performance.now();
+for (const ev of ['pointerdown', 'pointermove', 'touchstart', 'touchmove', 'keydown', 'wheel', 'click']) addEventListener(ev, () => { lastInput = performance.now(); }, { capture: true, passive: true });
+let rafPrev = 0, rafTick = 16.7; // the display's frame interval (smoothed): a frame is let through when the next tick would overshoot the target interval
 function frame() {
-  // Use performance.now() (not the rAF timestamp): after a long game.js task the
-  // rAF "now" can be an earlier vsync, which made dt negative, skipped stepSim,
-  // and left the farmer hidden in the house until a later frame.
   const t = performance.now();
+  if (rafPrev) rafTick += (Math.min(40, Math.max(6, t - rafPrev)) - rafTick) * 0.1; rafPrev = t;
+  const quiet = t - lastInput, fps = drag || keyPan.size || keyRot ? 60 : quiet > 45000 ? 15 : quiet > 8000 ? 20 : 60;
+  if (fps < 60 && last && t - last < 1000 / fps - rafTick / 2) { requestAnimationFrame(frame); return; }
   let dt = last ? (t - last) / 1000 : 1 / 60;
   last = t;
   if (!(dt > 0)) dt = 1 / 60;
@@ -6575,7 +6699,7 @@ function markSeenLove() { // v5.11.0.39: first open of the family panel hides �
   return true;
 }
 // ---------- save / load (rules in save.js, UI in ui.js) ----------
-const GAME_VERSION = '5.12.7';
+const GAME_VERSION = '5.13.1';
 function logSnap() {
   return { day: S.day, t: S.t, coins: S.coins, createdAt: S.createdAt, gameVersion: GAME_VERSION, tiles: tiles.filter(t => t.open).length, regions: (S.eff.regions || []).length, animals: (S.animals || []).length, family: 1 + S.members.length, now: Date.now() };
 }
@@ -6938,6 +7062,7 @@ Object.assign(window.__farm, { BUS, busPlan: d => busPlan(d == null ? S.day : d)
 Object.assign(window.__farm, { EA, EAA, eastHideAt, eastTraffic: () => EA && S.eff ? EA.trafficAt(S.day, S.t, { avenue: !!S.eff.eastave, beach: !!S.eff.vacbeach }) : null, eastVis: () => EAST_VIS.slice() });
 Object.assign(window.__farm, { aimAt, commitAt, canStore, storeThing, movableAt: (x, y) => movableAt(x, y), keptOf: id => keptOf(id), setTouch: o => { if (o && typeof o.slop === 'number') TOUCH.slop = Math.max(1, o.slop); if (o && typeof o.pickCss === 'number') TOUCH.pickCss = Math.max(0, o.pickCss); if (o && 'onTap' in o) TOUCH.onTap = typeof o.onTap === 'function' ? o.onTap : null; return { slop: TOUCH.slop, pickCss: TOUCH.pickCss, onTap: !!TOUCH.onTap }; } }); // v5.11.0.2
 Object.assign(window.__farm, { nav: () => ensureNav(), navVer: () => navVer, pathTo: (a, b) => pathTo(a, b), treeStand: t => treeStand(t), unstick: a => unstick(a), validStand: (x, y) => validStand(x, y), treeSkipped: t => treeSkipped(t), STUCK_MIN, stuckStats: () => Object.assign({}, STUCK_STATS) }); // v5.12.7 test hooks
+Object.assign(window.__farm, { jobs: { petTask, milkTask, brushTask }, petWalled: (x, y) => { const g = ensureNav(); return walledOff(g, x, y, NAV.areaOf(g, DOOR.x, DOOR.y), false); }, dogSurprise: (p, kind) => beginDogSurprise(p, kind) }); // v5.12.9 test hook: hand a person a job on a given animal
 window.__farm.art = { models, pasture: pastureModels, props, stackCanvas, SPR, ALLM }; // v5.11.0.9 test hook: tools/scale-audit.js renders every building beside a grown-up
 Object.assign(window.__farm, { FG, fog: () => ({ on: FOG.on, init: FOG.init, shut: FOG.shut && Object.assign({}, FOG.shut), locked: FOG.L && Object.assign({}, FOG.L), road: FOG.road, fading: FOG.fading, empty: FOG.empty, lockA: Object.assign({}, FOG.lockA), key: FOG.key }), fogUpdate: f => fogUpdate(f), fogZone, fogHint, fogTap: (x, y) => fogTap({ x, y }), fogSet: on => { FOG.on = !!on && !!FG; fogReset(); MM.base = null; }, fogHid: (x, y) => fogHid(x, y), fogVeil: on => { FOG.veil = !!on; MM.base = null; }, fogPeek: on => { FOG.peek = !!on; FOG.scrKey = ''; }, fogClock: t => { FOG.clock = t == null ? null : +t; }, fogHidden: () => FOG.hidN | 0,
   fogScribble: () => { const g = groundBase.getContext('2d'), B = FG.BOUNDS; if (!FOG.unscr) FOG.unscr = g.getImageData(0, 0, GW, GH); g.save(); for (let i = 0; i < 40; i++) { g.fillStyle = i % 2 ? '#ff00ff' : '#00ffff'; g.fillRect((B[0] - GX0) * RS + i * 30, (B[1] - GY0) * RS, 14, (B[3] - B[1]) * RS); } g.restore(); MM.base = null; }, fogUnscribble: () => { if (FOG.unscr) { groundBase.getContext('2d').putImageData(FOG.unscr, 0, 0); FOG.unscr = null; MM.base = null; } }, fogAlpha: (x, y) => { if (!FOG.A) return 0; const B = FG.BOUNDS, i = Math.min(FG.GW - 1, Math.floor((x - B[0]) / FG.CELL)), j = Math.max(0, Math.floor((y - B[1]) / FG.CELL)); return i < 0 || j >= FG.GH ? 0 : FOG.A[j * FG.GW + i] / 255; }, fogCell: (x, y) => { if (!FOG.F) return 0; const B = FG.BOUNDS, i = Math.floor((x - B[0]) / FG.CELL), j = Math.floor((y - B[1]) / FG.CELL); if (i < 0 || j >= FG.GH) return 0; return FOG.F[Math.max(j, 0) * FG.GW + Math.min(i, FG.GW - 1)]; } /* past the north / east edge the shade carries on, as drawn */ }); // v5.11.0.6 test hooks

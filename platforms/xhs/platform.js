@@ -36,7 +36,6 @@
   var MIN_CLIENT = {
     saveImageToPhotosAlbum: 9420,
     getWindowInfo: 9490,
-    followAuthor: 9510, getFollowStatus: 9510,
     submitScore: 9510, getRankList: 9510, getMyRank: 9510,
     addCloudStorage: 9510, updateCloudStorage: 9510, queryCloudStorage: 9510, removeCloudStorage: 9510,
     share: 9530,
@@ -779,38 +778,8 @@
     return callMiniTimed('saveImageToPhotosAlbum', { filePath: filePath }, 15000);
   }
 
-  // 关注创作者：官方 3.15，客户端 9.51+（版本门槛 9510）。无业务参数，只能关注当前小工具作者。
-  // follow_status: -1 失败 / 0 未关注（含未登录） / 1 已关注（含互关） / 2 作者本人。
-  // followAuthor reject：20002 用户关闭确认或放弃登录；15404 当日确认次数达上限（10 次/账号/工具）；10003 已有确认框。
-  // 业务失败以 follow_status -1 resolve，不是 reject。查询失败也当作 -1，不要把失败结果当最终状态缓存。
-  var followDisabled = false;
-  function creatorFollowAvailable() {
-    return !followDisabled && supports('followAuthor') && supports('getFollowStatus');
-  }
-  function disableFollow() {
-    followDisabled = true;
-    if (root.dispatchEvent) root.dispatchEvent(new CustomEvent('pf:follow-unavailable'));
-  }
-  function getFollowStatus() {
-    if (!creatorFollowAvailable()) return Promise.resolve(-1);
-    return callMiniTimed('getFollowStatus', undefined, 5000).then(function (r) {
-      return r && typeof r.follow_status === 'number' ? r.follow_status : -1;
-    }, function (err) {
-      if (isCapabilityDenied(err)) disableFollow();
-      return -1;
-    });
-  }
-  function followAuthor() {
-    if (!creatorFollowAvailable()) {
-      return Promise.reject({ errCode: 0, errMsg: 'unsupported' });
-    }
-    return callMiniTimed('followAuthor', undefined, 20000).then(function (r) {
-      return r && typeof r.follow_status === 'number' ? r.follow_status : -1;
-    }, function (err) {
-      if (isCapabilityDenied(err)) disableFollow();
-      return Promise.reject(err);
-    });
-  }
+  // 2026-11-25 能力清单：关注弹窗接口（followAuthor / getFollowStatus）于 2026-11-30 24:00 下线。
+  // 关注改走容器右上角「更多」里的常驻入口，小工具不再调用该接口，也不再放自定义关注按钮。
 
   var existing = root.PFPlatform || {};
   root.PFPlatform = {
@@ -828,11 +797,6 @@
     shareCard: shareCard,
     saveImageAvailable: saveImageAvailable,
     saveFarmImage: saveFarmImage,
-    creatorFollow: {
-      available: creatorFollowAvailable, // live; 方法缺失或运行时权限失败后为 false
-      getStatus: getFollowStatus,
-      follow: followAuthor
-    },
     // 整包买断由小红书支付墙处理，进入工具即视为已解锁。道具级内购官方能力清单（2026-11-13）尚未公开。
     iap: { hostBuyout: true, itemApi: false, tipsApi: rewardAvailable() },
     supports: supports,

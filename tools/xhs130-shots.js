@@ -1,4 +1,4 @@
-// 小红书小工具 1.3.x 起的手机检查（现随 1.4.1 跑在网页版 v5.12.7 上）：手机截图 + 检查，跑在打好的包上（390×844 @3x，真触摸事件）。
+// 小红书小工具 1.3.x 起的手机检查（现随 1.4.2 跑在网页版 v5.13.1 上）：手机截图 + 检查，跑在打好的包上（390×844 @3x，真触摸事件）。
 //   bash platforms/xhs/pack.sh && node tools/xhs130-shots.js [name-filter]   writes /workspace/pf-shots/xhs130_*.png (PF_SHOTS / PF_TAG)
 // Checks the v5.11 features on the phone layout: 活动倒计时 in the HUD (tap opens the list), the hotbar in the 背包 dock, 相册 as a tab of the
 // diary (no new bottom-bar button; the photo toast opens it), the restaurant panel, the opaque cloud over locked districts, the party spread,
@@ -62,7 +62,7 @@ const MOCK = seed => `(() => { const mem = Object.assign({}, ${JSON.stringify(se
       const snap = f.snapshot(), json = JSON.stringify(window.PFSave.compact(snap));
       return { ver: f.version, sv: snap.saveVersion, bytes: new Blob([json]).size, bar: vis('#xhs-bar'), hud: vis('#hud'), cd: vis('#countdown'), cdText: (document.getElementById('countdown') || {}).textContent,
         web: ['navBtns', 'menuBtn', 'albumBtn', 'diaryBtn', 'codexBtn', 'mmJump', 'mapBtn', 'title', 'titleS'].filter(id => vis('#' + id)), saveBtns: saveBtns(), hudIn: inside('#hud') }; })()`),
-      r => r.ver !== '5.12.7' ? 'game version ' + r.ver : r.sv !== 15 ? 'save v' + r.sv : r.bytes >= 65536 ? 'compact save ' + r.bytes + ' >= 64KB' : !r.bar || !r.hud || !r.hudIn ? 'chrome missing' : r.web.length ? 'web chrome showing: ' + r.web : r.saveBtns.length ? 'a save button: ' + r.saveBtns : null);
+      r => r.ver !== '5.13.1' ? 'game version ' + r.ver : r.sv !== 15 ? 'save v' + r.sv : r.bytes >= 65536 ? 'compact save ' + r.bytes + ' >= 64KB' : !r.bar || !r.hud || !r.hudIn ? 'chrome missing' : r.web.length ? 'web chrome showing: ' + r.web : r.saveBtns.length ? 'a save button: ' + r.saveBtns : null);
     await step(p, 'hotbar.png', async () => { await touch(p, [[200, 500]]); await tapEl(p, '#xhs-btn-bag'); await p.waitForTimeout(300);
       return p.evaluate(`(() => { ${H} const s = [...document.querySelectorAll('#inv .slot')].filter(vis); return { dock: vis('#xhs-inv-dock'), slots: s.length, min: Math.min(...s.map(e => Math.min(e.getBoundingClientRect().width, e.getBoundingClientRect().height))), off: s.filter(e => !inside(e)).length, inv: inside('#inv') }; })()`); },
       r => !r.dock || !r.slots ? 'bag dock empty' : r.min < 40 ? 'slots ' + r.min + 'px' : r.off || !r.inv ? r.off + ' slots off screen' : null);
@@ -70,7 +70,7 @@ const MOCK = seed => `(() => { const mem = Object.assign({}, ${JSON.stringify(se
       await p.waitForFunction(() => { const d = document.getElementById('diary'); return d && d.querySelector('.alb .grid, .grid') && !d.querySelector('.pic.wait'); }, null, { timeout: 15000 }).catch(() => {});
       return p.evaluate(`(() => { ${H} const d = document.getElementById('diary'), pols = [...d.querySelectorAll('.pol')]; return { open: vis(d), album: d.classList.contains('alb') && !!d.querySelector('.grid'), photos: d.querySelectorAll('.pol[data-id]').length, imgs: d.querySelectorAll('img.pic').length,
         locked: d.querySelectorAll('.pol.lock').length, inside: inside(d), wide: Math.max(0, ...pols.map(e => box(e)[2])) <= innerWidth, barOk: box(d)[3] <= box('#xhs-bar')[1] + 1, bottomIcons: document.querySelectorAll('#xhs-bar .xhs-ico').length }; })()`); },
-      r => !r.open || !r.album ? 'album tab did not open in the diary' : !r.photos || r.imgs < r.photos ? 'photos ' + r.imgs + '/' + r.photos : !r.locked ? 'no locked frames' : !r.inside || !r.wide || !r.barOk ? 'album off screen' : r.bottomIcons !== 7 ? 'bottom bar has ' + r.bottomIcons + ' icons (album must not add one)' : null);
+      r => !r.open || !r.album ? 'album tab did not open in the diary' : !r.photos || r.imgs < r.photos ? 'photos ' + r.imgs + '/' + r.photos : !r.locked ? 'no locked frames' : !r.inside || !r.wide || !r.barOk ? 'album off screen' : r.bottomIcons !== 6 ? 'bottom bar has ' + r.bottomIcons + ' icons (want 6: bag/store/shop/diary/follow/trophy; album must not add one)' : null);
     await step(p, 'album_photo.png', async () => { await tapEl(p, '#diary .pol[data-id]'); await p.waitForTimeout(300);
       return p.evaluate(`(() => { ${H} const d = document.getElementById('diary'), big = d.querySelector('.big'); return { big: !!big && vis(big), img: !!d.querySelector('.big img.pic'), cap: big ? big.querySelector('.cap').textContent : '', inside: big ? inside(big) : false, btn: Math.min(...[...d.querySelectorAll('.big .pbtn')].map(e => e.getBoundingClientRect().height)) }; })()`); },
       r => !r.big || !r.img ? 'no big photo' : !r.inside ? 'photo off screen' : r.btn < 34 ? 'small buttons ' + r.btn : null);
